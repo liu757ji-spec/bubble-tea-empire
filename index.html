@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Bubble Tea Empire — Walk &amp; Serve</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:linear-gradient(180deg,#ffe9f2,#fff3e0);
+    color:#4a2c1a;min-height:100vh;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+  #wrap{max-width:1000px;margin:0 auto;padding:8px}
+  header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+  h1{font-size:clamp(18px,3.4vw,28px)}
+  h1 .sub{display:block;font-size:12px;color:#a06a45;font-weight:600}
+  #hud{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .pill{background:#fff;border-radius:99px;padding:6px 14px;font-weight:900;box-shadow:0 3px 8px #0002;font-size:16px}
+  #coinsPill{color:#d97c06}
+  #comboPill{color:#ff4d7e;min-width:118px;text-align:center}
+  #questPill{font-size:13px;color:#8a5a33}
+  #stage{position:relative;margin-top:8px;border-radius:18px;overflow:hidden;box-shadow:0 12px 30px #b96a2c33}
+  canvas{display:block;width:100%;height:auto;background:#fff8f0}
+  #toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%) translateY(70px);z-index:30;
+    background:#4a2c1a;color:#fff;padding:10px 18px;border-radius:99px;font-weight:800;font-size:14px;
+    transition:transform .35s;max-width:94%;text-align:center;pointer-events:none}
+  #toast.show{transform:translateX(-50%) translateY(0)}
+  #hint{text-align:center;font-size:13px;color:#a06a45;margin-top:8px;font-weight:600}
+  .modal{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;z-index:60;padding:18px}
+  .modal .box{background:#fff8f0;border-radius:20px;padding:24px;max-width:400px;width:100%;text-align:center;box-shadow:0 20px 50px #0005}
+  .modal h2{margin-bottom:10px}.modal p{margin-bottom:16px;line-height:1.5}
+  .modal button{border:none;cursor:pointer;border-radius:12px;padding:12px 22px;font-family:inherit;
+    background:linear-gradient(90deg,#ff6b9d,#ff8a5c);color:#fff;font-weight:900;font-size:16px}
+  #flavors{display:flex;gap:6px;align-items:center}
+  .flavor{width:34px;height:34px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;
+    font-size:18px;box-shadow:0 2px 6px #0002}
+  .flavor.locked{filter:grayscale(1);opacity:.4}
+  footer{text-align:center;font-size:12px;color:#b98a63;margin-top:6px}
+  footer button{background:none;border:none;color:#b98a63;text-decoration:underline;cursor:pointer;font-family:inherit}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>🧋 Bubble Tea Empire<span class="sub">Walk to the pearls, serve the queue, grow the shop!</span></h1>
+    <div id="hud">
+      <div class="pill" id="coinsPill">🪙 0</div>
+      <div class="pill" id="comboPill">🔥 Combo ×1.0</div>
+      <div class="pill" id="questPill">📋 Daily: serve 25</div>
+      <div id="flavors"></div>
+    </div>
+  </header>
+  <div id="stage">
+    <canvas id="game" width="960" height="600"></canvas>
+    <div id="toast"></div>
+  </div>
+  <p id="hint">⌨️ WASD / Arrow keys to walk &nbsp;·&nbsp; 📱 Drag anywhere to move &nbsp;·&nbsp; Stand on glowing pads to buy upgrades</p>
+  <footer>Bubble Tea Empire · a Ji Builds game · <button id="resetBtn">reset save</button></footer>
+</div>
+
+<div class="modal" id="offlineModal"><div class="box">
+  <h2>🌙 Your shop kept working!</h2><p id="offlineText"></p>
+  <button id="offlineOk">Collect 🧋</button>
+</div></div>
+
+<script>
+"use strict";
+/* ============ Bubble Tea Empire: walk-to-work arcade idle ============ */
+const W=960,H=600;
+const cv=document.getElementById("game");
+const ctx=cv.getContext?cv.getContext("2d"):null;
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function fmt(n){n=Math.floor(n);if(n<1000)return ""+n;const u=["K","M","B","T"];let i=-1;
+  while(n>=1000&&i<u.length-1){n/=1000;i++;}return n.toFixed(n>=100?0:1)+u[i];}
+
+/* ---- world layout ---- */
+const INGREDIENT={x:130,y:170,r:74,label:"Pearl Pot",icon:"🍯"};
+const COUNTER ={x:600,y:170,r:78,label:"Counter",icon:"🧋"};
+const COUNTER2={x:600,y:430,r:78,label:"Counter 2",icon:"🍵"};
+const QUEUE_X=790, QUEUE_Y=120, QUEUE_GAP=62;
+const PADS=[
+ {id:"brewer", icon:"⚡", name:"Faster Brewer", desc:"Fill cups 2× faster",        price:75,   x:130,y:470},
+ {id:"tray",   icon:"🧺", name:"Big Tray",      desc:"Carry 3 → 6 cups",           price:150,  x:330,y:500},
+ {id:"helper1",icon:"🙋‍♀️",name:"Helper Mia",    desc:"Mia serves for you!",        price:500,  x:330,y:330},
+ {id:"counter2",icon:"🏪",name:"Second Counter",desc:"Serve twice as fast",        price:950,  x:760,y:470},
+ {id:"helper2",icon:"🙋‍♂️",name:"Helper Leo",    desc:"Leo joins the team!",        price:1900, x:130,y:330},
+ {id:"matcha", icon:"🍵", name:"Matcha Zone",   desc:"New flavor, +50% prices",    price:3600, x:470,y:500},
+ {id:"golden", icon:"✨", name:"Golden Straws", desc:"All prices ×2",              price:7500, x:470,y:110},
+];
+const FLAVORS=[{icon:"🧋",name:"Classic",need:null},{icon:"🍵",name:"Matcha",need:"matcha"},
+               {icon:"🍓",name:"Strawberry",need:"golden"}];
+const CUSTOMER_FACES=["🧑","👩","👨","🧕","👵","👦","👧","🧔","👱‍♀️","👴"];
+
+/* ---- state ---- */
+function freshState(){return{coins:0,totalEarned:0,served:0,owned:{},lastSeen:Date.now(),
+  questDate:"",questServed:0,questDone:false};}
+let S=freshState();
+function save(){S.lastSeen=Date.now();try{localStorage.setItem("bte-walk-save",JSON.stringify(S));}catch(e){}}
+function load(){try{const r=localStorage.getItem("bte-walk-save");
+  if(r)S=Object.assign(freshState(),JSON.parse(r));}catch(e){}}
+load();
+
+const player={x:330,y:210,r:26,speed:245,carry:0,face:"🧑‍🍳",bob:0,collectT:0,serveT:0};
+let helpers=[];           // {x,y,carry,state,face,speed,collectT,serveT}
+let customers=[];         // {x,y,tx,ty,vip,face,patience,state}
+let particles=[],floaters=[],coinFlights=[];
+let combo=0,comboTimer=0,shake=0,spawnT=0,time=0,padStand={};
+const keys={};let dragVec=null,dragStart=null;
+
+function carryCap(){return S.owned.tray?6:3;}
+function collectInterval(){return S.owned.brewer?0.17:0.34;}
+function serveInterval(){return S.owned.counter2?0.26:0.45;}
+function basePrice(){let p=6;if(S.owned.matcha)p*=1.5;if(S.owned.golden)p*=2;return p;}
+function comboMult(){return 1+Math.min(combo,20)*0.1;}   // up to ×3.0
+function queueCap(){return 4+(S.owned.counter2?2:0)+(S.owned.helper1?1:0);}
+function spawnInterval(){return clamp(3.4-S.served*0.012,1.15,3.4);}
+function todayStr(){const d=new Date();return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate();}
+
+/* ---- audio: combo pitch-rising pop ---- */
+let audioCtx=null;
+function pop(pitchBoost,big){try{
+  audioCtx=audioCtx||new(window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==="suspended")audioCtx.resume();
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;
+  o.type="sine";
+  o.frequency.setValueAtTime(500+Math.min(pitchBoost||0,20)*26,t);
+  o.frequency.exponentialRampToValueAtTime(big?900:190,t+0.13);
+  g.gain.setValueAtTime(big?0.2:0.1,t);
+  g.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+  o.connect(g).connect(audioCtx.destination);o.start();o.stop(t+0.18);}catch(e){}}
+
+let toastTimer=null;
+function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),3400);}
+
+/* ---- customers ---- */
+function spawnCustomer(forceVip){
+  if(customers.filter(c=>c.state!=="leaving").length>=queueCap())return;
+  const vip=forceVip||Math.random()<0.08;
+  customers.push({x:W+50,y:QUEUE_Y,tx:QUEUE_X,ty:QUEUE_Y,vip,
+    face:vip?"👑":CUSTOMER_FACES[Math.floor(Math.random()*CUSTOMER_FACES.length)],
+    patience:1,state:"waiting",happy:0});
+}
+function layoutQueue(){
+  let i=0;
+  for(const c of customers){if(c.state==="leaving")continue;
+    c.tx=QUEUE_X;c.ty=QUEUE_Y+i*QUEUE_GAP;i++;}
+}
+
+/* ---- serving ---- */
+function serveOne(server,isPlayer){
+  const c=customers.find(x=>x.state==="waiting"&&Math.abs(x.x-x.tx)<26&&Math.abs(x.y-x.ty)<26);
+  if(!c||server.carry<=0)return false;
+  server.carry--;c.state="leaving";c.happy=1;
+  if(isPlayer){combo++;comboTimer=4;}
+  const mult=isPlayer?comboMult():1;
+  const gain=Math.round(basePrice()*mult*(c.vip?6:1));
+  S.coins+=gain;S.totalEarned+=gain;S.served++;
+  if(S.questDate===todayStr()&&!S.questDone){
+    S.questServed++;
+    if(S.questServed>=25){S.questDone=true;const reward=150+Math.round(basePrice()*10);
+      S.coins+=reward;S.totalEarned+=reward;
+      toast("📋 Daily quest complete! +"+fmt(reward)+" coins 🎉");confetti(46);}}
+  floaters.push({x:c.x-10,y:c.y-46,txt:"+"+gain+(c.vip?" 👑":""),
+    color:c.vip?"#f5b301":"#d97c06",size:c.vip?34:22,life:1});
+  for(let i=0;i<(c.vip?7:3);i++)coinFlights.push({x:c.x,y:c.y-20,t:0,
+    delay:i*0.07,sx:c.x,sy:c.y-20});
+  burst(c.x,c.y-10,c.vip?26:8,c.vip);
+  pop(combo,c.vip);
+  if(c.vip){shake=0.35;toast("👑 VIP served! Huge tip +"+fmt(gain)+" coins!");}
+  layoutQueue();updateHUD();save();
+  return true;
+}
+function burst(x,y,n,big){
+  for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,sp=40+Math.random()*(big?190:110);
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-60,life:0.7+Math.random()*0.4,
+      size:(big?5:3)+Math.random()*5,
+      color:["#ff6b9d","#ffb703","#6db85c","#4dabf7","#f5b301"][i%5]});}
+}
+function confetti(n){for(let i=0;i<n;i++)particles.push({
+  x:Math.random()*W,y:-10,vx:(Math.random()-0.5)*60,vy:120+Math.random()*160,
+  life:1.6+Math.random(),size:5+Math.random()*7,
+  color:["#ff6b9d","#ffb703","#6db85c","#4dabf7","#b197fc"][i%5],confetti:true});}
+
+/* ---- pads / purchases ---- */
+function nextPad(){return PADS.find(p=>!S.owned[p.id]);}
+function buyPad(pad){
+  if(S.owned[pad.id]||S.coins<pad.price)return false;
+  S.coins-=pad.price;S.owned[pad.id]=true;
+  if(pad.id==="helper1")addHelper("🙋‍♀️",400,300);
+  if(pad.id==="helper2")addHelper("🙋‍♂️",400,420);
+  confetti(52);burst(pad.x,pad.y,30,true);pop(14,true);
+  toast(pad.icon+" "+pad.name+" unlocked! "+pad.desc);
+  const nx=nextPad();
+  if(nx)setTimeout(()=>toast("🎯 Next: "+nx.icon+" "+nx.name+" — 🪙 "+fmt(nx.price)),3600);
+  updateHUD();renderFlavors();save();
+  return true;
+}
+function addHelper(face,x,y){helpers.push({x,y,face,carry:0,speed:175,r:24,
+  collectT:0,serveT:0,target:null});}
+function restoreHelpers(){
+  helpers=[];
+  if(S.owned.helper1)addHelper("🙋‍♀️",400,300);
+  if(S.owned.helper2)addHelper("🙋‍♂️",400,420);
+}
+
+/* ---- movement / AI ---- */
+function moveToward(e,tx,ty,dt){
+  const dx=tx-e.x,dy=ty-e.y,d=Math.hypot(dx,dy);
+  if(d<4)return true;
+  const step=Math.min(d,e.speed*dt);
+  e.x+=dx/d*step;e.y+=dy/d*step;e.bob=(e.bob||0)+dt*11;
+  return d<26;
+}
+function stationWork(e,dt,isPlayer){
+  if(dist(e,INGREDIENT)<INGREDIENT.r&&e.carry<carryCap()){
+    e.collectT+=dt;
+    if(e.collectT>=collectInterval()){e.collectT=0;e.carry++;
+      if(isPlayer)pop(2+combo);
+      floaters.push({x:e.x+14,y:e.y-40,txt:"🧋",color:"#8a5a33",size:17,life:0.6});}
+  }else e.collectT=0;
+  const atCounter=dist(e,COUNTER)<COUNTER.r||(S.owned.counter2&&dist(e,COUNTER2)<COUNTER2.r);
+  if(atCounter&&e.carry>0){
+    e.serveT+=dt;
+    if(e.serveT>=serveInterval()){e.serveT=0;serveOne(e,isPlayer);}
+  }else e.serveT=0;
+}
+function helperStep(h,dt){
+  const cap=4;
+  if(h.carry<cap&&customers.some(c=>c.state==="waiting")===false&&h.carry>0){
+    /* keep cups, wait near counter */
+  }
+  if(h.carry<cap&&(h.carry===0||!customers.some(c=>c.state==="waiting"))){
+    if(moveToward(h,INGREDIENT.x+56,INGREDIENT.y+30,dt))stationWork(h,dt,false);
+  }else{
+    const target=(S.owned.counter2&&helpers.indexOf(h)===1)?COUNTER2:COUNTER;
+    if(moveToward(h,target.x+40,target.y+34,dt))stationWork(h,dt,false);
+  }
+  if(h.carry>=cap|| (h.carry>0&&customers.some(c=>c.state==="waiting"))){
+    const target=(S.owned.counter2&&helpers.indexOf(h)===1)?COUNTER2:COUNTER;
+    if(moveToward(h,target.x+40,target.y+34,dt))stationWork(h,dt,false);
+  }
+}
+
+/* ---- main step ---- */
+function step(dt){
+  time+=dt;
+  /* player input */
+  let vx=0,vy=0;
+  if(keys["arrowleft"]||keys["a"])vx-=1;
+  if(keys["arrowright"]||keys["d"])vx+=1;
+  if(keys["arrowup"]||keys["w"])vy-=1;
+  if(keys["arrowdown"]||keys["s"])vy+=1;
+  if(dragVec&&(Math.abs(dragVec.x)>0.12||Math.abs(dragVec.y)>0.12)){vx=dragVec.x;vy=dragVec.y;}
+  const m=Math.hypot(vx,vy);
+  if(m>0.01){vx/=Math.max(1,m);vy/=Math.max(1,m);
+    player.x=clamp(player.x+vx*player.speed*dt,34,W-34);
+    player.y=clamp(player.y+vy*player.speed*dt,64,H-34);
+    player.bob+=dt*12;}
+  stationWork(player,dt,true);
+  for(const h of helpers)helperStep(h,dt);
+
+  /* combo decay */
+  if(combo>0){comboTimer-=dt;if(comboTimer<=0){combo=0;updateHUD();}}
+
+  /* customers */
+  spawnT-=dt;
+  if(spawnT<=0){spawnCustomer();spawnT=spawnInterval()*(0.75+Math.random()*0.5);layoutQueue();}
+  for(const c of customers){
+    if(c.state==="leaving"){c.x+=190*dt;c.y-=26*dt;}
+    else{
+      const dx=c.tx-c.x,dy=c.ty-c.y,d=Math.hypot(dx,dy);
+      if(d>3){const sp=Math.min(d,175*dt);c.x+=dx/d*sp;c.y+=dy/d*sp;}
+      else c.patience-=dt/55;               /* slow patience drain = bottleneck pressure */
+      if(c.patience<=0&&c.state==="waiting"){c.state="leaving";c.happy=-1;
+        floaters.push({x:c.x,y:c.y-44,txt:"😤",color:"#c0392b",size:22,life:1});
+        layoutQueue();}
+    }
+  }
+  customers=customers.filter(c=>c.x<W+90);
+
+  /* pads: stand to buy */
+  for(const pad of PADS){
+    if(S.owned[pad.id])continue;
+    const on=Math.hypot(player.x-pad.x,player.y-pad.y)<52;
+    padStand[pad.id]=on?(padStand[pad.id]||0)+dt:0;
+    if(on&&padStand[pad.id]>0.55&&S.coins>=pad.price){buyPad(pad);padStand[pad.id]=0;}
+  }
+
+  /* fx */
+  for(const p of particles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
+    if(!p.confetti)p.vy+=260*dt;}
+  particles=particles.filter(p=>p.life>0&&p.y<H+30);
+  for(const f of floaters){f.life-=dt*0.9;f.y-=46*dt;}
+  floaters=floaters.filter(f=>f.life>0);
+  for(const cf of coinFlights){if(cf.delay>0){cf.delay-=dt;continue;}
+    cf.t+=dt*1.7;const t=Math.min(1,cf.t);
+    cf.x=cf.sx+(70-cf.sx)*t;cf.y=cf.sy+(34-cf.sy)*t-Math.sin(t*Math.PI)*90;}
+  coinFlights=coinFlights.filter(cf=>cf.t<1);
+  if(shake>0)shake-=dt;
+}
+
+/* ---- drawing ---- */
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawStation(st,active,label){
+  ctx.save();
+  ctx.fillStyle=active?"#ffe3ee":"#fff";
+  ctx.strokeStyle=active?"#ff6b9d":"#f0c9a8";ctx.lineWidth=active?4:2;
+  roundRect(st.x-st.r,st.y-st.r*0.72,st.r*2,st.r*1.44,20);ctx.fill();ctx.stroke();
+  ctx.font="52px serif";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.fillText(st.icon,st.x,st.y-12);
+  ctx.font="800 16px sans-serif";ctx.fillStyle="#8a5a33";
+  ctx.fillText(label||st.label,st.x,st.y+34);
+  ctx.restore();
+}
+function drawPerson(e,isPlayer){
+  const bobY=Math.sin(e.bob||0)*3;
+  ctx.save();
+  ctx.fillStyle="#0002";ctx.beginPath();
+  ctx.ellipse(e.x,e.y+26,24,8,0,0,Math.PI*2);ctx.fill();
+  if(isPlayer){ctx.strokeStyle="#ff6b9d";ctx.lineWidth=3;ctx.beginPath();
+    ctx.arc(e.x,e.y+bobY,31,0,Math.PI*2);ctx.stroke();}
+  ctx.font="44px serif";ctx.textAlign="center";ctx.textBaseline="middle";
+  ctx.fillText(e.face,e.x,e.y+bobY);
+  /* carried cups */
+  const cap=isPlayer?carryCap():4;
+  for(let i=0;i<e.carry;i++){
+    ctx.font="19px serif";
+    ctx.fillText("🧋",e.x-((e.carry-1)*10)+i*20,e.y-42+bobY);}
+  if(isPlayer){
+    ctx.fillStyle="#0002";roundRect(e.x-26,e.y+34,52,8,4);ctx.fill();
+    ctx.fillStyle="#ff6b9d";roundRect(e.x-26,e.y+34,52*e.carry/cap,8,4);ctx.fill();}
+  ctx.restore();
+}
+function draw(){
+  if(!ctx)return;
+  ctx.save();
+  if(shake>0)ctx.translate((Math.random()-0.5)*14*shake*3,(Math.random()-0.5)*10*shake*3);
+  /* floor */
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,"#fff6ea");g.addColorStop(1,"#ffe3ee");
+  ctx.fillStyle=g;ctx.fillRect(-20,-20,W+40,H+40);
+  ctx.strokeStyle="#f3d9bd";ctx.lineWidth=1;
+  for(let x=0;x<W;x+=60){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+  for(let y=0;y<H;y+=60){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  /* queue lane */
+  ctx.fillStyle="#fff8";roundRect(QUEUE_X-58,58,116,H-120,24);ctx.fill();
+  ctx.font="800 15px sans-serif";ctx.fillStyle="#a06a45";ctx.textAlign="center";
+  ctx.fillText("QUEUE",QUEUE_X,80);
+
+  drawStation(INGREDIENT,dist(player,INGREDIENT)<INGREDIENT.r);
+  drawStation(COUNTER,dist(player,COUNTER)<COUNTER.r);
+  if(S.owned.counter2)drawStation(COUNTER2,dist(player,COUNTER2)<COUNTER2.r);
+  else{ctx.save();ctx.globalAlpha=0.35;drawStation(COUNTER2,false,"Counter 2 🔒");ctx.restore();}
+
+  /* guide arrow for first minutes */
+  if(S.served<3){
+    const target=player.carry===0?INGREDIENT:COUNTER;
+    const bounce=Math.sin(time*5)*7;
+    ctx.font="34px serif";ctx.textAlign="center";
+    ctx.fillText("⬇️",target.x,target.y-target.r-26+bounce);
+  }
+
+  /* purchase pads */
+  const nx=nextPad();
+  for(const pad of PADS){
+    if(S.owned[pad.id])continue;
+    const isNext=nx&&pad.id===nx.id,afford=S.coins>=pad.price;
+    const pulse=isNext?1+Math.sin(time*5)*0.05:1;
+    ctx.save();ctx.translate(pad.x,pad.y);ctx.scale(pulse,pulse);
+    ctx.globalAlpha=isNext?1:0.55;
+    ctx.fillStyle=afford?"#fff3b0":"#ffffff";
+    ctx.strokeStyle=afford?"#f5b301":"#d9b48f";ctx.lineWidth=isNext?4:2;
+    ctx.beginPath();ctx.ellipse(0,0,64,42,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+    /* progress fill toward price */
+    ctx.save();ctx.beginPath();ctx.ellipse(0,0,64,42,0,0,Math.PI*2);ctx.clip();
+    ctx.fillStyle="#ffd93d88";
+    const frac=clamp(S.coins/pad.price,0,1);
+    ctx.fillRect(-64,42-84*frac,128,84*frac);ctx.restore();
+    ctx.font="26px serif";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(pad.icon,0,-16);
+    ctx.font="800 13px sans-serif";ctx.fillStyle="#4a2c1a";
+    ctx.fillText(pad.name,0,6);
+    ctx.font="900 14px sans-serif";ctx.fillStyle=afford?"#d97c06":"#a06a45";
+    ctx.fillText("🪙 "+fmt(pad.price),0,24);
+    if(isNext){ctx.font="800 12px sans-serif";ctx.fillStyle="#ff4d7e";
+      ctx.fillText(afford?"STAND HERE!":"NEXT UNLOCK",0,-52);}
+    ctx.restore();
+  }
+
+  /* customers */
+  for(const c of customers){
+    ctx.save();
+    if(c.vip){ctx.shadowColor="#f5b301";ctx.shadowBlur=22;
+      ctx.strokeStyle="#f5b301";ctx.lineWidth=3;ctx.beginPath();
+      ctx.arc(c.x,c.y,30,0,Math.PI*2);ctx.stroke();}
+    ctx.font="42px serif";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(c.state==="leaving"?(c.happy>0?"😋":c.face):c.face,c.x,c.y);
+    if(c.state==="waiting"&&Math.abs(c.x-c.tx)<26){
+      ctx.fillStyle="#0002";roundRect(c.x-22,c.y+26,44,7,3);ctx.fill();
+      ctx.fillStyle=c.patience>0.35?"#6db85c":"#e74c3c";
+      roundRect(c.x-22,c.y+26,44*clamp(c.patience,0,1),7,3);ctx.fill();
+      ctx.font="17px serif";ctx.fillText(c.vip?"👑🧋":"🧋",c.x,c.y-36);}
+    ctx.restore();
+  }
+
+  for(const h of helpers)drawPerson(h,false);
+  drawPerson(player,true);
+
+  /* combo timer ring on player */
+  if(combo>0){ctx.save();ctx.strokeStyle="#ff4d7e";ctx.lineWidth=5;
+    ctx.beginPath();ctx.arc(player.x,player.y,40,-Math.PI/2,
+      -Math.PI/2+Math.PI*2*clamp(comboTimer/4,0,1));ctx.stroke();ctx.restore();}
+
+  for(const cf of coinFlights){if(cf.delay>0)continue;
+    ctx.font="22px serif";ctx.textAlign="center";ctx.fillText("🪙",cf.x,cf.y);}
+  for(const p of particles){ctx.globalAlpha=clamp(p.life,0,1);
+    ctx.fillStyle=p.color;ctx.beginPath();
+    ctx.arc(p.x,p.y,p.size/2,0,Math.PI*2);ctx.fill();}
+  ctx.globalAlpha=1;
+  for(const f of floaters){ctx.globalAlpha=clamp(f.life,0,1);
+    ctx.font="900 "+f.size+"px sans-serif";ctx.textAlign="center";
+    ctx.lineWidth=4;ctx.strokeStyle="#fff";ctx.strokeText(f.txt,f.x,f.y);
+    ctx.fillStyle=f.color;ctx.fillText(f.txt,f.x,f.y);}
+  ctx.globalAlpha=1;
+
+  /* drag joystick */
+  if(dragStart&&dragVec){ctx.save();ctx.globalAlpha=0.5;
+    ctx.fillStyle="#fff";ctx.beginPath();
+    ctx.arc(dragStart.x,dragStart.y,42,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#ff6b9d";ctx.beginPath();
+    ctx.arc(dragStart.x+dragVec.x*34,dragStart.y+dragVec.y*34,19,0,Math.PI*2);ctx.fill();
+    ctx.restore();}
+  ctx.restore();
+}
+
+/* ---- HUD ---- */
+function updateHUD(){
+  $("coinsPill").textContent="🪙 "+fmt(S.coins);
+  $("comboPill").textContent=combo>0?
+    "🔥 Combo "+combo+" ×"+comboMult().toFixed(1):"🔥 Combo ×1.0";
+  if(S.questDate!==todayStr()){S.questDate=todayStr();S.questServed=0;S.questDone=false;}
+  $("questPill").textContent=S.questDone?"📋 Daily quest ✓":
+    "📋 Daily: serve "+Math.min(S.questServed,25)+"/25";
+}
+function renderFlavors(){
+  const box=$("flavors");box.innerHTML="";
+  for(const f of FLAVORS){const unlocked=!f.need||S.owned[f.need];
+    const d=document.createElement("div");
+    d.className="flavor"+(unlocked?"":" locked");
+    d.textContent=unlocked?f.icon:"🔒";
+    d.title=unlocked?f.name+" flavor":f.name+" (locked)";
+    box.appendChild(d);}
+}
+
+/* ---- input ---- */
+window.addEventListener("keydown",e=>{
+  keys[e.key.toLowerCase()]=true;
+  if(e.key.startsWith("Arrow"))e.preventDefault();});
+window.addEventListener("keyup",e=>{keys[e.key.toLowerCase()]=false;});
+function pointerPos(e){const r=cv.getBoundingClientRect();
+  return{x:(e.clientX-r.left)/r.width*W,y:(e.clientY-r.top)/r.height*H};}
+cv.addEventListener("pointerdown",e=>{dragStart=pointerPos(e);dragVec={x:0,y:0};
+  try{cv.setPointerCapture(e.pointerId);}catch(err){}});
+cv.addEventListener("pointermove",e=>{if(!dragStart)return;
+  const p=pointerPos(e),dx=p.x-dragStart.x,dy=p.y-dragStart.y;
+  const d=Math.hypot(dx,dy);
+  dragVec=d>6?{x:dx/Math.max(d,46),y:dy/Math.max(d,46)}:{x:0,y:0};});
+function endDrag(){dragStart=null;dragVec=null;}
+cv.addEventListener("pointerup",endDrag);
+cv.addEventListener("pointercancel",endDrag);
+
+$("resetBtn").onclick=()=>{if(confirm("Delete your save and start over?")){
+  S=freshState();restoreHelpers();customers=[];combo=0;player.carry=0;
+  spawnCustomer();layoutQueue();updateHUD();renderFlavors();save();}};
+
+/* ---- offline earnings: 50% rate, cap 8h ---- */
+(function offline(){
+  const away=(Date.now()-(S.lastSeen||Date.now()))/1000;
+  const ratePerSec=0.35+(S.owned.helper1?1.1:0)+(S.owned.helper2?1.1:0)
+    +(S.owned.counter2?0.5:0)+(S.owned.matcha?0.4:0);
+  if(away>300){const gain=Math.floor(ratePerSec*0.5*Math.min(away,8*3600));
+    if(gain>=10){S.coins+=gain;S.totalEarned+=gain;
+      $("offlineText").innerHTML="Your helpers kept serving while you were away!<br>"+
+        "<b style='font-size:26px;color:#d97c06'>+"+fmt(gain)+" coins</b><br>"+
+        "(50% rate, up to 8 hours)";
+      $("offlineModal").style.display="flex";}}
+})();
+$("offlineOk").onclick=()=>{$("offlineModal").style.display="none";updateHUD();save();};
+
+/* ---- boot + loop ---- */
+restoreHelpers();
+spawnCustomer();layoutQueue();
+updateHUD();renderFlavors();
+if(S.served===0)setTimeout(()=>toast("👋 Walk to the 🍯 Pearl Pot to fill cups!"),400);
+let lastT=performance.now(),saveT=0;
+function frame(now){
+  const dt=Math.min(0.05,(now-lastT)/1000);lastT=now;
+  step(dt);draw();
+  saveT+=dt;if(saveT>4){saveT=0;save();updateHUD();}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.addEventListener("beforeunload",save);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)save();});
+
+/* test hooks (harmless in production) */
+window.__game={get S(){return S;},player,helpers:()=>helpers,
+  customers:()=>customers,step,buyPad,PADS,spawnCustomer,serveOne,
+  get combo(){return combo;},INGREDIENT,COUNTER,keys};
+</script>
+</body>
+</html>
